@@ -168,10 +168,13 @@
                             </a>
                         </div>
                         <div class="col-md-6 mb-3">
-                            <a href="{{ route('admin.clear-cache') }}" class="btn btn-outline-danger btn-lg w-100">
-                                <i class="fas fa-trash-alt"></i><br>
-                                Borrar Caché
-                            </a>
+                            <form action="{{ route('admin.clear-cache') }}" method="POST">
+                                @csrf
+                                <button type="submit" class="btn btn-outline-danger btn-lg w-100">
+                                    <i class="fas fa-trash-alt"></i><br>
+                                    Borrar Caché
+                                </button>
+                            </form>
                         </div>
                     </div>
                 </div>

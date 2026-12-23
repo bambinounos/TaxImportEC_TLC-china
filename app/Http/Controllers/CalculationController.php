@@ -5,19 +5,25 @@ namespace App\Http\Controllers;
 use App\Models\Calculation;
 use App\Models\CalculationItem;
 use App\Models\CalculationShare;
+use App\Models\SenaeLiberation;
+use App\Models\SystemSetting;
 use App\Models\User;
-use App\Services\TaxCalculationService;
-use App\Services\CsvImportService;
-use App\Services\CsvExportService;
 use App\Services\AuditService;
+use App\Services\CsvExportService;
+use App\Services\CsvImportService;
+use App\Services\TaxCalculationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 
 class CalculationController extends Controller
 {
     protected TaxCalculationService $taxCalculationService;
+
     protected CsvImportService $csvImportService;
+
     protected CsvExportService $csvExportService;
 
     public function __construct(
@@ -42,13 +48,13 @@ class CalculationController extends Controller
 
             $query->where(function ($q) use ($search) {
                 $q->where('calculations.name', 'ilike', "%{$search}%")
-                  ->orWhere('calculations.description', 'ilike', "%{$search}%")
-                  ->orWhereHas('items', function ($iq) use ($search) {
-                      $iq->where('part_number', 'ilike', "%{$search}%")
-                         ->orWhere('description_en', 'ilike', "%{$search}%")
-                         ->orWhere('description_es', 'ilike', "%{$search}%")
-                         ->orWhere('hs_code', 'ilike', "%{$search}%");
-                  });
+                    ->orWhere('calculations.description', 'ilike', "%{$search}%")
+                    ->orWhereHas('items', function ($iq) use ($search) {
+                        $iq->where('part_number', 'ilike', "%{$search}%")
+                            ->orWhere('description_en', 'ilike', "%{$search}%")
+                            ->orWhere('description_es', 'ilike', "%{$search}%")
+                            ->orWhere('hs_code', 'ilike', "%{$search}%");
+                    });
             });
         };
 
@@ -74,17 +80,18 @@ class CalculationController extends Controller
         try {
             return view('calculations.create');
         } catch (\Exception $e) {
-            \Log::error('Error in CalculationController@create: ' . $e->getMessage(), [
+            Log::error('Error in CalculationController@create: '.$e->getMessage(), [
                 'user_id' => auth()->id(),
-                'trace' => $e->getTraceAsString()
+                'trace' => $e->getTraceAsString(),
             ]);
-            return back()->with('error', 'Error al cargar el formulario de cálculo: ' . $e->getMessage());
+
+            return back()->with('error', 'Error al cargar el formulario de cálculo: '.$e->getMessage());
         }
     }
 
     public function createManual()
     {
-        $liberations = \App\Models\SenaeLiberation::where('is_active', true)->orderBy('code')->get();
+        $liberations = SenaeLiberation::where('is_active', true)->orderBy('code')->get();
 
         return view('calculations.create-manual', compact('liberations'));
     }
@@ -93,11 +100,20 @@ class CalculationController extends Controller
     {
         $request->validate([
             'calculation_name' => 'required|string|max:255',
+            'use_tlc_china' => 'nullable|boolean',
+            'calculation_year' => 'nullable|integer|min:2024|max:2050',
+            'proration_method' => 'nullable|in:weight,price',
+            'freight_cost' => 'nullable|numeric|min:0',
             'products' => 'required|array|min:1',
             'products.*.part_number' => 'nullable|string|max:255',
             'products.*.description_en' => 'required|string|max:255',
             'products.*.description_es' => 'nullable|string|max:255',
-            'products.*.hs_code' => 'nullable|string|max:20|exists:tariff_codes,hs_code',
+            'products.*.hs_code' => [
+                'nullable',
+                'string',
+                'max:20',
+                Rule::exists('tariff_codes', 'hs_code')->where('hierarchy_level', 10)->where('is_active', true),
+            ],
             'products.*.quantity' => 'required|numeric|min:0.01',
             'products.*.unit_price_fob' => 'required|numeric|min:0.01',
             'products.*.unit_weight' => 'nullable|numeric|min:0',
@@ -116,26 +132,46 @@ class CalculationController extends Controller
             $calculation = Calculation::create([
                 'name' => $request->calculation_name,
                 'user_id' => auth()->id(),
-                'status' => 'draft',
+                'use_tlc_china' => $request->boolean('use_tlc_china', false),
+                'calculation_year' => (int) $request->input('calculation_year', date('Y')),
+                'proration_method' => $request->input('proration_method', 'weight'),
+                'freight_cost' => (float) $request->input('freight_cost', 0),
+                'insurance_rate' => (float) SystemSetting::get('default_insurance_rate', 1.00),
+                'profit_margin_percent' => (float) SystemSetting::get('default_profit_margin', 60.00),
+                'additional_costs_pre_tax' => SystemSetting::get('default_additional_costs_pre_tax', []),
+                'additional_costs_post_tax' => SystemSetting::get('default_additional_costs_post_tax', []),
             ]);
 
             foreach ($request->products as $productData) {
-                $totalFobValue = $productData['quantity'] * $productData['unit_price_fob'];
-                
-                $liberationCode = !empty($productData['liberation_code']) ? trim($productData['liberation_code']) : null;
-                $ivaExempt = !empty($productData['iva_exempt']);
-                if ($liberationCode && !$ivaExempt) {
-                    $lib = \App\Models\SenaeLiberation::where('code', $liberationCode)->first();
-                    if ($lib && $lib->exempts_iva) {
-                        $ivaExempt = true;
-                    }
-                }
+                $qty = (float) $productData['quantity'];
+                $unitFob = (float) $productData['unit_price_fob'];
+                $totalFobValue = $qty * $unitFob;
+
+                $liberationCode = ! empty($productData['liberation_code']) ? trim($productData['liberation_code']) : null;
+                $lib = $liberationCode
+                    ? SenaeLiberation::where('code', $liberationCode)->where('is_active', true)->first()
+                    : null;
+
+                $defaultBasis = $lib
+                    ? ("TPNG {$lib->code} - {$lib->description}".($lib->legal_basis ? " ({$lib->legal_basis})" : ''))
+                    : null;
+
+                $ivaExempt = ! empty($productData['iva_exempt']) || ($lib && $lib->exempts_iva);
                 $ivaExemptReason = $productData['iva_exempt_reason'] ?? null;
-                if ($ivaExempt && empty($ivaExemptReason) && $liberationCode) {
-                    $lib = \App\Models\SenaeLiberation::where('code', $liberationCode)->first();
-                    if ($lib) {
-                        $ivaExemptReason = "TPNG {$lib->code} - {$lib->description}" . ($lib->legal_basis ? " ({$lib->legal_basis})" : "");
-                    }
+                if ($ivaExempt && empty($ivaExemptReason) && $defaultBasis) {
+                    $ivaExemptReason = $defaultBasis;
+                }
+
+                $tariffExempt = ! empty($productData['tariff_exempt']) || ($lib && $lib->exempts_tariff && (float) $lib->tariff_reduction_percent >= 100.0);
+                $tariffExemptReason = $productData['tariff_exempt_reason'] ?? null;
+                if ($tariffExempt && empty($tariffExemptReason) && $defaultBasis) {
+                    $tariffExemptReason = $defaultBasis;
+                }
+
+                $iceExempt = ! empty($productData['ice_exempt']) || ($lib && $lib->exempts_ice);
+                $iceExemptReason = $productData['ice_exempt_reason'] ?? null;
+                if ($iceExempt && empty($iceExemptReason) && $defaultBasis) {
+                    $iceExemptReason = $defaultBasis;
                 }
 
                 CalculationItem::create([
@@ -143,12 +179,15 @@ class CalculationController extends Controller
                     'part_number' => $productData['part_number'] ?? null,
                     'description_en' => $productData['description_en'],
                     'description_es' => $productData['description_es'] ?? null,
-                    'hs_code' => $productData['hs_code'] ?? null,
-                    'quantity' => $productData['quantity'],
-                    'unit_price_fob' => $productData['unit_price_fob'],
+                    'hs_code' => ! empty($productData['hs_code']) ? trim($productData['hs_code']) : null,
+                    'quantity' => $qty,
+                    'unit_price_fob' => $unitFob,
                     'total_fob_value' => $totalFobValue,
                     'cif_value' => $totalFobValue,
                     'tariff_rate' => 0,
+                    'specific_tariff_rate' => 0,
+                    'specific_tariff_unit' => null,
+                    'specific_tariff_amount' => 0,
                     'tariff_amount' => 0,
                     'fodinfa_rate' => 0.5,
                     'fodinfa_amount' => 0,
@@ -158,30 +197,31 @@ class CalculationController extends Controller
                     'iva_amount' => 0,
                     'total_taxes' => 0,
                     'total_cost' => $totalFobValue,
-                    'unit_cost' => $productData['unit_price_fob'],
+                    'unit_cost' => $unitFob,
                     'sale_price' => $totalFobValue,
-                    'unit_sale_price' => $productData['unit_price_fob'],
+                    'unit_sale_price' => $unitFob,
                     'unit_weight' => $productData['unit_weight'] ?? null,
-                    'ice_exempt' => $productData['ice_exempt'] ?? false,
-                    'ice_exempt_reason' => $productData['ice_exempt_reason'] ?? null,
+                    'ice_exempt' => $iceExempt,
+                    'ice_exempt_reason' => $iceExemptReason,
                     'iva_exempt' => $ivaExempt,
                     'iva_exempt_reason' => $ivaExemptReason,
                     'liberation_code' => $liberationCode,
-                    'tariff_exempt' => $productData['tariff_exempt'] ?? false,
-                    'tariff_exempt_reason' => $productData['tariff_exempt_reason'] ?? null,
+                    'tariff_exempt' => $tariffExempt,
+                    'tariff_exempt_reason' => $tariffExemptReason,
                 ]);
             }
 
             $this->taxCalculationService->calculateTaxes($calculation);
-            
+            AuditService::log($calculation, 'created', 'Cálculo manual creado');
+
             DB::commit();
 
             return redirect()->route('calculations.show', $calculation)
-                            ->with('success', 'Cálculo manual creado y procesado exitosamente.');
-
+                ->with('success', 'Cálculo manual creado y procesado exitosamente.');
         } catch (\Exception $e) {
             DB::rollBack();
-            return back()->withInput()->with('error', 'Error al crear el cálculo manual: ' . $e->getMessage());
+
+            return back()->withInput()->with('error', 'Error al crear el cálculo manual: '.$e->getMessage());
         }
     }
 
@@ -203,11 +243,10 @@ class CalculationController extends Controller
             'additional_costs_post_tax.*.iva_applies' => 'nullable|boolean',
         ]);
 
-        // Process the costs into the correct format
         $preTaxCosts = [];
         if ($request->has('additional_costs_pre_tax')) {
             foreach ($request->additional_costs_pre_tax as $cost) {
-                if (!empty($cost['name']) && isset($cost['amount'])) {
+                if (! empty($cost['name']) && isset($cost['amount'])) {
                     $preTaxCosts[$cost['name']] = (float) $cost['amount'];
                 }
             }
@@ -216,10 +255,10 @@ class CalculationController extends Controller
         $postTaxCosts = [];
         if ($request->has('additional_costs_post_tax')) {
             foreach ($request->additional_costs_post_tax as $cost) {
-                if (!empty($cost['name']) && isset($cost['amount'])) {
+                if (! empty($cost['name']) && isset($cost['amount'])) {
                     $postTaxCosts[$cost['name']] = [
                         'amount' => (float) $cost['amount'],
-                        'iva_applies' => isset($cost['iva_applies']) && $cost['iva_applies']
+                        'iva_applies' => isset($cost['iva_applies']) && $cost['iva_applies'],
                     ];
                 }
             }
@@ -245,6 +284,39 @@ class CalculationController extends Controller
             ->with('success', 'Cálculo creado exitosamente.');
     }
 
+    public function update(Request $request, Calculation $calculation)
+    {
+        $this->authorize('update', $calculation);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'use_tlc_china' => 'nullable|boolean',
+            'calculation_year' => 'required|integer|min:2024|max:2050',
+            'proration_method' => 'required|in:weight,price',
+            'freight_cost' => 'required|numeric|min:0',
+            'insurance_rate' => 'required|numeric|min:0|max:100',
+        ]);
+
+        $calculation->update([
+            'name' => $validated['name'],
+            'description' => $validated['description'] ?? null,
+            'use_tlc_china' => $request->boolean('use_tlc_china'),
+            'calculation_year' => (int) $validated['calculation_year'],
+            'proration_method' => $validated['proration_method'],
+            'freight_cost' => (float) $validated['freight_cost'],
+            'insurance_rate' => (float) $validated['insurance_rate'],
+        ]);
+
+        $calculation = $calculation->fresh();
+        $this->taxCalculationService->calculateTaxes($calculation);
+
+        AuditService::log($calculation, 'updated', 'Parámetros globales del cálculo actualizados (Flete / Seguro / TLC / Año)');
+
+        return redirect()->route('calculations.show', $calculation)
+            ->with('success', 'Parámetros del cálculo actualizados e impuestos recalculados exitosamente.');
+    }
+
     public function show(Calculation $calculation)
     {
         $this->authorize('view', $calculation);
@@ -257,7 +329,7 @@ class CalculationController extends Controller
             ->orderBy('name')
             ->get(['id', 'name', 'email']);
 
-        $liberations = \App\Models\SenaeLiberation::where('is_active', true)->orderBy('code')->get();
+        $liberations = SenaeLiberation::where('is_active', true)->orderBy('code')->get();
 
         return view('calculations.show', compact('calculation', 'availableUsers', 'liberations'));
     }
@@ -278,11 +350,12 @@ class CalculationController extends Controller
                 $calculation
             );
 
-            if (!empty($importData['errors'])) {
+            if (! empty($importData['errors'])) {
                 DB::rollBack();
-                $errorMessage = "La importación falló con " . count($importData['errors']) . " error(es): " . implode('; ', $importData['errors']);
+                $errorMessage = 'La importación falló con '.count($importData['errors']).' error(es): '.implode('; ', $importData['errors']);
+
                 return redirect()->route('calculations.show', $calculation)
-                                ->with('error', $errorMessage);
+                    ->with('error', $errorMessage);
             }
 
             foreach ($importData['toDelete'] as $item) {
@@ -295,79 +368,51 @@ class CalculationController extends Controller
                 $updateInfo['item']->save();
                 $itemsToProcess->push($updateInfo['item']);
             }
-            
+
             foreach ($importData['toCreate'] as $newItem) {
                 $newItem->calculation_id = $calculation->id;
-                
-                \Log::info('CSV Import: About to save item', [
-                    'part_number' => $newItem->part_number,
-                    'cif_value' => $newItem->cif_value,
-                    'total_fob_value' => $newItem->total_fob_value,
-                    'attributes' => $newItem->getAttributes()
-                ]);
-                
                 $newItem->save();
                 $itemsToProcess->push($newItem);
-                
-                \Log::info('CSV Import: Saved new item', [
-                    'item_id' => $newItem->id,
-                    'part_number' => $newItem->part_number,
-                    'calculation_id' => $newItem->calculation_id
-                ]);
             }
 
             $calculation->setRelation('items', $itemsToProcess);
 
-            \Log::info('CSV Import: About to calculate taxes', [
-                'calculation_id' => $calculation->id,
-                'items_count' => $itemsToProcess->count()
-            ]);
-
             if ($itemsToProcess->isNotEmpty()) {
-                try {
-                    $this->taxCalculationService->calculateTaxes($calculation);
-                    \Log::info('CSV Import: Tax calculation completed successfully');
-                } catch (\Exception $e) {
-                    \Log::error('CSV Import: Tax calculation failed', [
-                        'error' => $e->getMessage(),
-                        'trace' => $e->getTraceAsString()
-                    ]);
-                    throw $e;
-                }
+                $this->taxCalculationService->calculateTaxes($calculation);
+            } else {
+                $this->taxCalculationService->calculateTaxes($calculation->fresh());
             }
 
             DB::commit();
-            
-            \Log::info('CSV Import: Transaction committed successfully', [
-                'calculation_id' => $calculation->id,
-                'created_count' => count($importData['toCreate']),
-                'updated_count' => count($importData['toUpdate']),
-                'deleted_count' => count($importData['toDelete'])
-            ]);
 
             $parts = [];
-            if (count($importData['toCreate']) > 0) $parts[] = count($importData['toCreate']) . " productos creados";
-            if (count($importData['toUpdate']) > 0) $parts[] = count($importData['toUpdate']) . " productos actualizados";
-            if (count($importData['toDelete']) > 0) $parts[] = count($importData['toDelete']) . " productos eliminados";
-            $successMessage = "Importación completada. " . implode(', ', $parts) . ".";
+            if (count($importData['toCreate']) > 0) {
+                $parts[] = count($importData['toCreate']).' productos creados';
+            }
+            if (count($importData['toUpdate']) > 0) {
+                $parts[] = count($importData['toUpdate']).' productos actualizados';
+            }
+            if (count($importData['toDelete']) > 0) {
+                $parts[] = count($importData['toDelete']).' productos eliminados';
+            }
+            $successMessage = 'Importación completada. '.implode(', ', $parts).'.';
 
-            if (!empty($importData['warnings'])) {
-                $successMessage .= " Se encontraron advertencias: " . implode('; ', $importData['warnings']);
+            if (! empty($importData['warnings'])) {
+                $successMessage .= ' Se encontraron advertencias: '.implode('; ', $importData['warnings']);
             }
 
             return redirect()->route('calculations.show', $calculation)
-                            ->with('success', $successMessage);
-
+                ->with('success', $successMessage);
         } catch (\Exception $e) {
             DB::rollBack();
-            
-            \Log::error('Error during CSV import orchestration: ' . $e->getMessage(), [
+
+            Log::error('Error during CSV import orchestration: '.$e->getMessage(), [
                 'calculation_id' => $calculation->id,
                 'trace' => $e->getTraceAsString(),
             ]);
 
             return redirect()->route('calculations.show', $calculation)
-                ->with('error', 'Error inesperado durante la importación: ' . $e->getMessage());
+                ->with('error', 'Error inesperado durante la importación: '.$e->getMessage());
         }
     }
 
@@ -380,10 +425,9 @@ class CalculationController extends Controller
 
             return redirect()->route('calculations.show', $calculation)
                 ->with('success', 'Cálculo de impuestos completado exitosamente.');
-
         } catch (\Exception $e) {
             return redirect()->route('calculations.show', $calculation)
-                ->with('error', 'Error durante el cálculo: ' . $e->getMessage());
+                ->with('error', 'Error durante el cálculo: '.$e->getMessage());
         }
     }
 
@@ -393,12 +437,25 @@ class CalculationController extends Controller
 
         try {
             $filename = $this->csvExportService->exportCalculationToCsv($calculation);
-            
-            return response()->download($filename)->deleteFileAfterSend();
 
+            return response()->download($filename)->deleteFileAfterSend();
         } catch (\Exception $e) {
             return redirect()->route('calculations.show', $calculation)
-                ->with('error', 'Error durante la exportación: ' . $e->getMessage());
+                ->with('error', 'Error durante la exportación: '.$e->getMessage());
+        }
+    }
+
+    public function exportInputCsv(Calculation $calculation)
+    {
+        $this->authorize('view', $calculation);
+
+        try {
+            $filename = $this->csvExportService->exportCalculationInputTemplateCsv($calculation);
+
+            return response()->download($filename)->deleteFileAfterSend();
+        } catch (\Exception $e) {
+            return redirect()->route('calculations.show', $calculation)
+                ->with('error', 'Error durante la exportación de plantilla CSV: '.$e->getMessage());
         }
     }
 
@@ -408,25 +465,17 @@ class CalculationController extends Controller
 
         try {
             $filename = $this->csvExportService->exportCalculationToExcel($calculation);
-            
-            return response()->download($filename)->deleteFileAfterSend();
 
+            return response()->download($filename)->deleteFileAfterSend();
         } catch (\Exception $e) {
             return redirect()->route('calculations.show', $calculation)
-                ->with('error', 'Error durante la exportación: ' . $e->getMessage());
+                ->with('error', 'Error durante la exportación: '.$e->getMessage());
         }
     }
 
     public function updateLocalExpenses(Request $request, Calculation $calculation)
     {
         $this->authorize('update', $calculation);
-
-        \Log::info('Local Expenses Update: Starting', [
-            'calculation_id' => $calculation->id,
-            'request_data' => $request->all(),
-            'original_pre_tax' => $calculation->additional_costs_pre_tax,
-            'original_post_tax' => $calculation->additional_costs_post_tax
-        ]);
 
         $request->validate([
             'additional_costs_pre_tax.*.name' => 'nullable|string|max:255',
@@ -436,11 +485,10 @@ class CalculationController extends Controller
             'additional_costs_post_tax.*.iva_applies' => 'nullable|boolean',
         ]);
 
-        // Process the costs into the correct format
         $preTaxCosts = [];
         if ($request->has('additional_costs_pre_tax')) {
             foreach ($request->additional_costs_pre_tax as $cost) {
-                if (!empty($cost['name']) && isset($cost['amount'])) {
+                if (! empty($cost['name']) && isset($cost['amount'])) {
                     $preTaxCosts[$cost['name']] = (float) $cost['amount'];
                 }
             }
@@ -449,19 +497,14 @@ class CalculationController extends Controller
         $postTaxCosts = [];
         if ($request->has('additional_costs_post_tax')) {
             foreach ($request->additional_costs_post_tax as $cost) {
-                if (!empty($cost['name']) && isset($cost['amount'])) {
+                if (! empty($cost['name']) && isset($cost['amount'])) {
                     $postTaxCosts[$cost['name']] = [
                         'amount' => (float) $cost['amount'],
-                        'iva_applies' => isset($cost['iva_applies']) && $cost['iva_applies']
+                        'iva_applies' => isset($cost['iva_applies']) && $cost['iva_applies'],
                     ];
                 }
             }
         }
-
-        \Log::info('Local Expenses Update: Processed costs', [
-            'pre_tax_costs' => $preTaxCosts,
-            'post_tax_costs' => $postTaxCosts
-        ]);
 
         $calculation->update([
             'additional_costs_pre_tax' => $preTaxCosts,
@@ -469,16 +512,7 @@ class CalculationController extends Controller
         ]);
 
         $calculation = $calculation->fresh();
-
-        \Log::info('Local Expenses Update: After database update', [
-            'updated_pre_tax' => $calculation->additional_costs_pre_tax,
-            'updated_post_tax' => $calculation->additional_costs_post_tax,
-            'items_count' => $calculation->items->count()
-        ]);
-
         $this->taxCalculationService->calculateTaxes($calculation);
-
-        \Log::info('Local Expenses Update: Tax calculation completed');
 
         return redirect()->route('calculations.show', $calculation)
             ->with('success', 'Gastos locales actualizados y cálculo recalculado exitosamente.');
@@ -488,18 +522,8 @@ class CalculationController extends Controller
     {
         $this->authorize('update', $calculation);
 
-        \Log::info('Profit Margin Update: Starting', [
-            'calculation_id' => $calculation->id,
-            'request_data' => $request->all(),
-            'original_profit_margin' => $calculation->profit_margin_percent
-        ]);
-
         $request->validate([
             'profit_margin_percent' => 'required|numeric|min:0|max:1000',
-        ]);
-
-        \Log::info('Profit Margin Update: Validation passed', [
-            'new_profit_margin' => $request->profit_margin_percent
         ]);
 
         $oldMargin = $calculation->profit_margin_percent;
@@ -515,14 +539,7 @@ class CalculationController extends Controller
             'new_margin' => $request->profit_margin_percent,
         ]);
 
-        \Log::info('Profit Margin Update: After database update', [
-            'updated_profit_margin' => $calculation->profit_margin_percent,
-            'items_count' => $calculation->items->count()
-        ]);
-
         $this->taxCalculationService->calculateTaxes($calculation);
-
-        \Log::info('Profit Margin Update: Tax calculation completed');
 
         return redirect()->route('calculations.show', $calculation)
             ->with('success', 'Margen de ganancia actualizado y cálculo recalculado exitosamente.');

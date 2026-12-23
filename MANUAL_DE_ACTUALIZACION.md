@@ -46,24 +46,23 @@ Instale o actualice las dependencias de PHP. Es importante usar las mismas flags
 composer install --no-dev --optimize-autoloader
 ```
 
-### 4. Ejecutar Migraciones de la Base de Datos
+### 4. Ejecutar Migraciones y Sincronización Arancelaria Oficial (SENAE Live)
 
-Si la nueva versión del código incluye cambios en la estructura de la base de datos (nuevas tablas, columnas, etc.), debe aplicar las migraciones.
+Aplique las migraciones incrementales de estructura y saneamiento (**nunca** ejecute `migrate:fresh` en producción, ya que borraría usuarios y cálculos existentes):
 
 ```bash
 php artisan migrate --force
-php artisan migrate:fresh --seed #Actualizar base de datos si hay errror
 ```
-El flag `--force` es necesario para ejecutar migraciones en producción. Laravel le pedirá confirmación antes de proceder.
 
-### 5. Actualizar Assets de Frontend
-
-Si hubo cambios en los archivos JavaScript o CSS, debe reinstalar las dependencias de Node.js y compilar los assets nuevamente.
+Luego actualice los catálogos base y sincronice el Arancel Nacional (VII Enmienda, tributos MFN/específicos/ICE y preferencias TLC China `0808`) directamente contra SENAE en vivo:
 
 ```bash
-npm install
-npm run build
+php artisan db:seed --class=IceTaxSeeder --force
+php artisan db:seed --class=SenaeLiberationSeeder --force
+php artisan senae:sync-arancel
 ```
+
+*(Nota: la aplicación carga Bootstrap 5.1 y Font Awesome desde CDN, por lo que **no** requiere ejecutar `npm install` ni `npm run build`).*
 
 ### 6. Limpiar y Cachear la Configuración
 

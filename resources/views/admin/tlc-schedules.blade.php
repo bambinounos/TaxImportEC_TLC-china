@@ -111,15 +111,18 @@
                                         </td>
                                         <td>{{ number_format($schedule->base_rate, 2) }}%</td>
                                         <td>
-                                            <span class="badge bg-{{ $schedule->reduction_type === 'immediate' ? 'success' : ($schedule->reduction_type === 'linear' ? 'info' : 'warning') }}">
-                                                {{ ucfirst($schedule->reduction_type) }}
+                                            @if($schedule->tlc_category)
+                                                <span class="badge bg-dark me-1">{{ $schedule->tlc_category }}</span>
+                                            @endif
+                                            <span class="badge bg-{{ $schedule->isExcluded() ? 'danger' : ($schedule->reduction_type === 'immediate' ? 'success' : ($schedule->reduction_type === 'linear' ? 'info' : 'warning')) }}">
+                                                {{ $schedule->isExcluded() ? 'Excluido' : ucfirst($schedule->reduction_type) }}
                                             </span>
                                         </td>
-                                        <td>{{ $schedule->elimination_years }} años</td>
+                                        <td>{{ $schedule->isExcluded() ? 'N/A' : ($schedule->elimination_years . ' años') }}</td>
                                         <td>{{ $schedule->start_date->format('d/m/Y') }}</td>
                                         <td>
                                             <span class="badge bg-primary">
-                                                {{ number_format($schedule->getEffectiveRate(date('Y')), 2) }}%
+                                                {{ number_format($schedule->getEffectiveRate((int) date('Y')), 2) }}%
                                             </span>
                                         </td>
                                         <td>

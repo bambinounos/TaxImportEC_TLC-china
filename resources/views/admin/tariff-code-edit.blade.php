@@ -73,15 +73,40 @@
                         </div>
 
                         <div class="row">
-                            <div class="col-md-6">
+                            <div class="col-md-4">
                                 <div class="form-group mb-3">
-                                    <label for="unit" class="form-label">Unidad</label>
+                                    <label for="unit" class="form-label">Unidad Física</label>
                                     <input type="text" class="form-control @error('unit') is-invalid @enderror" 
                                            id="unit" name="unit" value="{{ old('unit', $tariffCode->unit) }}" 
-                                           placeholder="Ej: kg, u, m" maxlength="10">
+                                           placeholder="Ej: NUMERO DE UNIDADES, KILOGRAMO BRUTO" maxlength="40">
                                     @error('unit')
                                         <div class="invalid-feedback">{{ $message }}</div>
                                     @enderror
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="form-group mb-3">
+                                    <label for="specific_tariff_rate" class="form-label">Arancel Específico (USD)</label>
+                                    <input type="number" step="0.01" min="0" class="form-control @error('specific_tariff_rate') is-invalid @enderror"
+                                           id="specific_tariff_rate" name="specific_tariff_rate" value="{{ old('specific_tariff_rate', $tariffCode->specific_tariff_rate) }}">
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="form-group mb-3">
+                                    <label for="specific_tariff_unit" class="form-label">Base Arancel Específico</label>
+                                    <input type="text" class="form-control @error('specific_tariff_unit') is-invalid @enderror"
+                                           id="specific_tariff_unit" name="specific_tariff_unit" value="{{ old('specific_tariff_unit', $tariffCode->specific_tariff_unit) }}"
+                                           placeholder="Ej: PESO NETO, NUMERO DE UNIDADES" maxlength="40">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="form-group mb-3">
+                                    <label for="ice_rate" class="form-label">Tasa ICE Oficial SENAE (%)</label>
+                                    <input type="number" step="0.01" min="0" class="form-control @error('ice_rate') is-invalid @enderror"
+                                           id="ice_rate" name="ice_rate" value="{{ old('ice_rate', $tariffCode->ice_rate) }}" placeholder="Opcional si aplica ICE">
                                 </div>
                             </div>
                             

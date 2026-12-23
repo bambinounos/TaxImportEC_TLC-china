@@ -33,9 +33,9 @@ class SystemSettingsSeeder extends Seeder
             ],
             [
                 'key' => 'tlc_china_start_date',
-                'value' => '2024-01-01',
+                'value' => '2024-05-01',
                 'type' => 'string',
-                'description' => 'Fecha de inicio del TLC con China',
+                'description' => 'Fecha de entrada en vigor del TLC con China',
                 'is_user_configurable' => false,
             ],
             [
@@ -48,7 +48,7 @@ class SystemSettingsSeeder extends Seeder
                     'almacenaje' => 0,
                     'transporte_terrestre' => 0,
                     'devolucion_contenedor' => 0,
-                    'demoraje' => 0
+                    'demoraje' => 0,
                 ]),
                 'type' => 'json',
                 'description' => 'Costos adicionales por defecto antes de impuestos',
@@ -61,7 +61,7 @@ class SystemSettingsSeeder extends Seeder
                     'gastos_bodega_aduana' => ['amount' => 0, 'iva_applies' => true],
                     'gastos_naviera' => ['amount' => 195, 'iva_applies' => true],
                     'agente_aduana_post' => ['amount' => 0, 'iva_applies' => true],
-                    'devolucion_contenedores' => ['amount' => 0, 'iva_applies' => false]
+                    'devolucion_contenedores' => ['amount' => 0, 'iva_applies' => false],
                 ]),
                 'type' => 'json',
                 'description' => 'Costos adicionales por defecto después de impuestos con IVA',

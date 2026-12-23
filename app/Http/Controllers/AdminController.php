@@ -15,9 +15,10 @@ class AdminController extends Controller
     {
         $this->middleware('auth');
         $this->middleware(function ($request, $next) {
-            if (!auth()->user()->isAdmin()) {
+            if (! auth()->user()->isAdmin()) {
                 abort(403, 'Acceso denegado. Se requieren permisos de administrador.');
             }
+
             return $next($request);
         });
     }
@@ -48,8 +49,8 @@ class AdminController extends Controller
             $search = $request->get('search');
             $query->where(function ($q) use ($search) {
                 $q->where('hs_code', 'like', "%{$search}%")
-                  ->orWhere('description_en', 'like', "%{$search}%")
-                  ->orWhere('description_es', 'like', "%{$search}%");
+                    ->orWhere('description_en', 'like', "%{$search}%")
+                    ->orWhere('description_es', 'like', "%{$search}%");
             });
         }
 
@@ -62,9 +63,9 @@ class AdminController extends Controller
         }
 
         $tariffCodes = $query->with('tlcSchedules')
-                           ->orderBy('hierarchy_level')
-                           ->orderBy('hs_code')
-                           ->paginate(50);
+            ->orderBy('hierarchy_level')
+            ->orderBy('hs_code')
+            ->paginate(50);
 
         return view('admin.tariff-codes', compact('tariffCodes'));
     }
@@ -75,10 +76,10 @@ class AdminController extends Controller
     public function showTariffCode(string $hsCode): View
     {
         $tariffCode = TariffCode::where('hs_code', $hsCode)
-                               ->with(['tlcSchedules' => function ($query) {
-                                   $query->orderBy('country_code')->orderBy('start_date');
-                               }])
-                               ->firstOrFail();
+            ->with(['tlcSchedules' => function ($query) {
+                $query->orderBy('country_code')->orderBy('start_date');
+            }])
+            ->firstOrFail();
 
         return view('admin.tariff-code-detail', compact('tariffCode'));
     }
@@ -101,27 +102,39 @@ class AdminController extends Controller
             'description_en' => 'required|string|max:500',
             'description_es' => 'required|string|max:500',
             'base_tariff_rate' => 'nullable|numeric|min:0|max:100',
+            'specific_tariff_rate' => 'nullable|numeric|min:0|max:10000',
+            'specific_tariff_unit' => 'nullable|string|max:40',
             'iva_rate' => 'required|numeric|min:0|max:100',
-            'unit' => 'nullable|string|max:10',
+            'unit' => 'nullable|string|max:40',
             'hierarchy_level' => 'nullable|integer|in:4,6,10',
             'parent_code' => 'nullable|string|max:20',
             'order_number' => 'nullable|integer',
             'has_ice' => 'boolean',
-            'is_active' => 'boolean'
+            'ice_rate' => 'nullable|numeric|min:0|max:1000',
+            'is_active' => 'boolean',
         ]);
 
+        $hsClean = trim($request->hs_code);
+        $lvl = $request->hierarchy_level ?? 10;
+        $parentCode = $request->filled('parent_code')
+            ? trim($request->parent_code)
+            : ($lvl == 10 && strlen($hsClean) >= 6 ? substr($hsClean, 0, 6) : ($lvl == 6 && strlen($hsClean) >= 4 ? substr($hsClean, 0, 4) : null));
+
         TariffCode::create([
-            'hs_code' => $request->hs_code,
+            'hs_code' => $hsClean,
             'description_en' => $request->description_en,
             'description_es' => $request->description_es,
             'base_tariff_rate' => $request->base_tariff_rate,
+            'specific_tariff_rate' => $request->input('specific_tariff_rate', 0) ?: 0,
+            'specific_tariff_unit' => $request->input('specific_tariff_unit'),
             'iva_rate' => $request->iva_rate ?? 15.0,
             'unit' => $request->unit,
-            'hierarchy_level' => $request->hierarchy_level ?? 10,
-            'parent_code' => $request->parent_code,
+            'hierarchy_level' => $lvl,
+            'parent_code' => $parentCode,
             'order_number' => $request->order_number,
             'has_ice' => $request->boolean('has_ice', false),
-            'is_active' => $request->boolean('is_active', true)
+            'ice_rate' => $request->input('ice_rate'),
+            'is_active' => $request->boolean('is_active', true),
         ]);
 
         return redirect()->route('admin.tariff-codes')
@@ -134,6 +147,7 @@ class AdminController extends Controller
     public function editTariffCode(string $hsCode): View
     {
         $tariffCode = TariffCode::where('hs_code', $hsCode)->firstOrFail();
+
         return view('admin.tariff-code-edit', compact('tariffCode'));
     }
 
@@ -143,33 +157,39 @@ class AdminController extends Controller
     public function updateTariffCode(Request $request, string $hsCode)
     {
         $tariffCode = TariffCode::where('hs_code', $hsCode)->firstOrFail();
-        
+
         $request->validate([
-            'hs_code' => 'required|string|max:20|unique:tariff_codes,hs_code,' . $tariffCode->id,
+            'hs_code' => 'required|string|max:20|unique:tariff_codes,hs_code,'.$tariffCode->id,
             'description_en' => 'required|string|max:500',
             'description_es' => 'required|string|max:500',
             'base_tariff_rate' => 'nullable|numeric|min:0|max:100',
+            'specific_tariff_rate' => 'nullable|numeric|min:0|max:10000',
+            'specific_tariff_unit' => 'nullable|string|max:40',
             'iva_rate' => 'required|numeric|min:0|max:100',
-            'unit' => 'nullable|string|max:10',
+            'unit' => 'nullable|string|max:40',
             'hierarchy_level' => 'nullable|integer|in:4,6,10',
             'parent_code' => 'nullable|string|max:20',
             'order_number' => 'nullable|integer',
             'has_ice' => 'boolean',
-            'is_active' => 'boolean'
+            'ice_rate' => 'nullable|numeric|min:0|max:1000',
+            'is_active' => 'boolean',
         ]);
 
         $tariffCode->update([
-            'hs_code' => $request->hs_code,
+            'hs_code' => trim($request->hs_code),
             'description_en' => $request->description_en,
             'description_es' => $request->description_es,
             'base_tariff_rate' => $request->base_tariff_rate,
+            'specific_tariff_rate' => $request->has('specific_tariff_rate') ? ($request->input('specific_tariff_rate') ?: 0) : $tariffCode->specific_tariff_rate,
+            'specific_tariff_unit' => $request->has('specific_tariff_unit') ? $request->input('specific_tariff_unit') : $tariffCode->specific_tariff_unit,
             'iva_rate' => $request->iva_rate,
             'unit' => $request->unit ?? $tariffCode->unit,
             'hierarchy_level' => $request->hierarchy_level ?? $tariffCode->hierarchy_level,
             'parent_code' => $request->parent_code ?? $tariffCode->parent_code,
             'order_number' => $request->order_number ?? $tariffCode->order_number,
             'has_ice' => $request->boolean('has_ice', false),
-            'is_active' => $request->boolean('is_active', true)
+            'ice_rate' => $request->has('ice_rate') ? $request->input('ice_rate') : $tariffCode->ice_rate,
+            'is_active' => $request->boolean('is_active', true),
         ]);
 
         return redirect()->route('admin.tariff-codes')
@@ -182,9 +202,10 @@ class AdminController extends Controller
     public function destroyTariffCode(string $hsCode)
     {
         $tariffCode = TariffCode::where('hs_code', $hsCode)->firstOrFail();
-        
+
         try {
             $tariffCode->delete();
+
             return redirect()->route('admin.tariff-codes')
                 ->with('success', 'Código arancelario eliminado exitosamente.');
         } catch (\Exception $e) {
@@ -214,11 +235,11 @@ class AdminController extends Controller
         }
 
         $tlcSchedules = $query->orderBy('hs_code')
-                            ->orderBy('country_code')
-                            ->paginate(50);
+            ->orderBy('country_code')
+            ->paginate(50);
 
         $countries = TlcSchedule::distinct()->pluck('country_code');
-        $reductionTypes = ['immediate', 'linear', 'staged'];
+        $reductionTypes = ['immediate', 'linear', 'staged', 'excluded'];
 
         return view('admin.tlc-schedules', compact('tlcSchedules', 'countries', 'reductionTypes'));
     }
@@ -227,17 +248,17 @@ class AdminController extends Controller
     {
         $request->validate([
             'new_iva_rate' => 'required|numeric|min:0|max:100',
-            'old_iva_rate' => 'nullable|numeric|min:0|max:100'
+            'old_iva_rate' => 'nullable|numeric|min:0|max:100',
         ]);
 
         $query = TariffCode::query();
-        
+
         if ($request->old_iva_rate !== null) {
             $query->where('iva_rate', $request->old_iva_rate);
         }
-        
+
         $updated = $query->update(['iva_rate' => $request->new_iva_rate]);
-        
+
         return redirect()->back()->with('success', "Actualizado IVA en {$updated} códigos arancelarios.");
     }
 
@@ -245,7 +266,7 @@ class AdminController extends Controller
     {
         $preTaxDefaults = SystemSetting::get('default_additional_costs_pre_tax', []);
         $postTaxDefaults = SystemSetting::get('default_additional_costs_post_tax', []);
-        
+
         return view('admin.local-expenses-config', compact('preTaxDefaults', 'postTaxDefaults'));
     }
 
@@ -260,7 +281,7 @@ class AdminController extends Controller
         $preTaxCosts = [];
         if ($request->has('pre_tax_costs') && $request->has('pre_tax_amounts')) {
             foreach ($request->pre_tax_costs as $key => $name) {
-                if (!empty($name) && isset($request->pre_tax_amounts[$key])) {
+                if (! empty($name) && isset($request->pre_tax_amounts[$key])) {
                     $preTaxCosts[$name] = (float) $request->pre_tax_amounts[$key];
                 }
             }
@@ -269,10 +290,10 @@ class AdminController extends Controller
         $postTaxCosts = [];
         if ($request->has('post_tax_costs')) {
             foreach ($request->post_tax_costs as $key => $costData) {
-                if (is_array($costData) && !empty($costData['name']) && isset($costData['amount'])) {
+                if (is_array($costData) && ! empty($costData['name']) && isset($costData['amount'])) {
                     $postTaxCosts[$costData['name']] = [
                         'amount' => (float) $costData['amount'],
-                        'iva_applies' => isset($costData['iva_applies']) && $costData['iva_applies']
+                        'iva_applies' => isset($costData['iva_applies']) && $costData['iva_applies'],
                     ];
                 }
             }
@@ -299,13 +320,13 @@ class AdminController extends Controller
 
         try {
             $favicon = $request->file('favicon');
-            $filename = 'favicon.' . $favicon->getClientOriginalExtension();
+            $filename = 'favicon.'.$favicon->getClientOriginalExtension();
             $favicon->move(public_path('img'), $filename);
 
-            SystemSetting::set('favicon_path', 'img/' . $filename);
+            SystemSetting::set('favicon_path', 'img/'.$filename);
 
             if (strtolower($favicon->getClientOriginalExtension()) === 'ico') {
-                @copy(public_path('img/' . $filename), public_path('favicon.ico'));
+                @copy(public_path('img/'.$filename), public_path('favicon.ico'));
             }
 
             Artisan::call('view:clear');
@@ -314,7 +335,7 @@ class AdminController extends Controller
 
             return redirect()->back()->with('success', 'Favicon actualizado exitosamente.');
         } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'No se pudo subir el favicon: ' . $e->getMessage());
+            return redirect()->back()->with('error', 'No se pudo subir el favicon: '.$e->getMessage());
         }
     }
 
@@ -327,9 +348,10 @@ class AdminController extends Controller
             Artisan::call('cache:clear');
             Artisan::call('event:clear');
             Artisan::call('optimize:clear');
+
             return redirect()->back()->with('success', 'Todos los cachés de la aplicación (config, route, view, app, event, compiled) han sido borrados exitosamente.');
         } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'No se pudo borrar la caché: ' . $e->getMessage());
+            return redirect()->back()->with('error', 'No se pudo borrar la caché: '.$e->getMessage());
         }
     }
 
@@ -341,8 +363,8 @@ class AdminController extends Controller
             $search = $request->get('search');
             $query->where(function ($q) use ($search) {
                 $q->where('code', 'like', "%{$search}%")
-                  ->orWhere('description', 'like', "%{$search}%")
-                  ->orWhere('legal_basis', 'like', "%{$search}%");
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhere('legal_basis', 'like', "%{$search}%");
             });
         }
 
@@ -390,7 +412,7 @@ class AdminController extends Controller
     public function updateLiberation(Request $request, \App\Models\SenaeLiberation $senaeLiberation): \Illuminate\Http\RedirectResponse
     {
         $validated = $request->validate([
-            'code' => 'required|string|max:20|unique:senae_liberations,code,' . $senaeLiberation->id,
+            'code' => 'required|string|max:20|unique:senae_liberations,code,'.$senaeLiberation->id,
             'type' => 'required|string|max:50',
             'description' => 'required|string|max:255',
             'legal_basis' => 'nullable|string',

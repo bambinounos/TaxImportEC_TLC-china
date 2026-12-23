@@ -23,13 +23,27 @@
                             <i class="fas fa-download"></i> Exportar
                         </button>
                         <ul class="dropdown-menu">
-                            <li><a class="dropdown-item" href="{{ route('calculations.export-csv', $calculation) }}">
-                                <i class="fas fa-file-csv"></i> Exportar CSV
-                            </a></li>
-                            <li><a class="dropdown-item" href="{{ route('calculations.export-excel', $calculation) }}">
+                        <li>
+                            <a class="dropdown-item" href="{{ route('calculations.export-csv', $calculation) }}">
+                                <i class="fas fa-file-csv"></i> Exportar Reporte CSV
+                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item" href="{{ route('calculations.export-input-csv', $calculation) }}">
+                                <i class="fas fa-file-import"></i> Exportar CSV Reimportable (12 col.)
+                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item" href="{{ route('calculations.export-excel', $calculation) }}">
                                 <i class="fas fa-file-excel"></i> Exportar Excel
-                            </a></li>
+                            </a>
+                        </li>
                         </ul>
+                        @can('update', $calculation)
+                        <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editCalculationParamsModal">
+                            <i class="fas fa-sliders-h"></i> Parámetros / TLC
+                        </button>
+                        @endcan
                         @can('share', $calculation)
                         <button type="button" class="btn btn-info" data-bs-toggle="modal" data-bs-target="#shareModal">
                             <i class="fas fa-share-alt"></i> Compartir
@@ -164,12 +178,18 @@
                                                 <br><small class="text-muted">{{ Str::limit($item->tariffCode->description_es, 30) }}</small>
                                             @endif
                                         </td>
-                                        <td>{{ number_format($item->quantity) }}</td>
-                                        <td>{{ number_format($item->unit_weight, 3) }} kg</td>
+                                        <td>{{ rtrim(rtrim(number_format((float) $item->quantity, 2, '.', ','), '0'), '.') }}</td>
+                                        <td>{{ number_format((float) $item->unit_weight, 3) }} kg</td>
                                         <td>${{ number_format($item->unit_price_fob, 2) }}</td>
                                         <td>${{ number_format($item->cif_value, 2) }}</td>
                                         <td>
                                             ${{ number_format($item->tariff_amount, 2) }}
+                                            <br><small class="text-muted">({{ number_format((float) $item->tariff_rate, 2) }}%)</small>
+                                            @if((float) ($item->specific_tariff_amount ?? 0) > 0)
+                                                <br><small class="badge bg-secondary" title="Arancel específico: USD {{ number_format((float) $item->specific_tariff_rate, 2) }} / {{ $item->specific_tariff_unit }}">
+                                                    +${{ number_format((float) $item->specific_tariff_amount, 2) }} esp.
+                                                </small>
+                                            @endif
                                             @if($item->tariff_exempt)
                                                 <br><small class="badge bg-info text-dark" title="{{ $item->tariff_exempt_reason ?? 'Exento de arancel' }}">EXENTO</small>
                                             @endif
@@ -382,7 +402,7 @@
                         <div class="col-md-3">
                             <div class="mb-3">
                                 <label class="form-label">Cantidad</label>
-                                <input type="number" step="1" min="1" class="form-control" name="quantity" value="{{ old('quantity') }}" required>
+                                <input type="number" step="0.01" min="0.01" class="form-control" name="quantity" value="{{ old('quantity') }}" required>
                             </div>
                         </div>
                         <div class="col-md-3">
@@ -672,6 +692,65 @@
     </div>
 
     @can('update', $calculation)
+    <!-- Edit Calculation Global Parameters Modal -->
+    <div class="modal fade" id="editCalculationParamsModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <form method="POST" action="{{ route('calculations.update', $calculation) }}">
+                    @csrf
+                    @method('PUT')
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="fas fa-sliders-h"></i> Editar Parámetros del Cálculo</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="row">
+                            <div class="col-md-8 mb-3">
+                                <label class="form-label">Nombre del Cálculo *</label>
+                                <input type="text" class="form-control" name="name" value="{{ $calculation->name }}" required>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Año de Cálculo *</label>
+                                <input type="number" class="form-control" name="calculation_year" min="2024" max="2050" value="{{ $calculation->calculation_year }}" required>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Descripción</label>
+                            <textarea class="form-control" name="description" rows="2">{{ $calculation->description }}</textarea>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Método de Prorrateo *</label>
+                                <select class="form-select" name="proration_method" required>
+                                    <option value="weight" {{ $calculation->proration_method === 'weight' ? 'selected' : '' }}>Por Peso</option>
+                                    <option value="price" {{ $calculation->proration_method === 'price' ? 'selected' : '' }}>Por Precio</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Costo de Flete (USD) *</label>
+                                <input type="number" step="0.01" min="0" class="form-control" name="freight_cost" value="{{ $calculation->freight_cost }}" required>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Tasa de Seguro (%) *</label>
+                                <input type="number" step="0.01" min="0" max="100" class="form-control" name="insurance_rate" value="{{ $calculation->insurance_rate }}" required>
+                            </div>
+                        </div>
+                        <div class="form-check mt-2">
+                            <input class="form-check-input" type="checkbox" id="edit_use_tlc_china" name="use_tlc_china" value="1" {{ $calculation->use_tlc_china ? 'checked' : '' }}>
+                            <label class="form-check-label" for="edit_use_tlc_china">
+                                <strong>Aplicar TLC Ecuador–China</strong> (según cronograma vigente para el año seleccionado)
+                            </label>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-primary">Guardar y Recalcular</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <!-- Profit Margin Edit Modal -->
     <div class="modal fade" id="profitMarginModal" tabindex="-1">
         <div class="modal-dialog">

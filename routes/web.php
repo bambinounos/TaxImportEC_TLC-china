@@ -16,41 +16,60 @@ Route::middleware(['auth'])->group(function () {
         return view('dashboard');
     })->name('dashboard');
 
-    Route::resource('calculations', CalculationController::class);
+    // Rutas estáticas de creación manual ANTES de Route::resource para evitar colisión con {calculation} bigint
     Route::get('/calculations/create-manual', [CalculationController::class, 'createManual'])
         ->name('calculations.create-manual');
     Route::post('/calculations/manual', [CalculationController::class, 'storeManual'])
         ->name('calculations.store-manual');
+
+    Route::resource('calculations', CalculationController::class)
+        ->except(['edit'])
+        ->where(['calculation' => '[0-9]+']);
+
     Route::post('/calculations/{calculation}/import-csv', [CalculationController::class, 'importCsv'])
+        ->whereNumber('calculation')
         ->name('calculations.import-csv');
     Route::put('/calculations/{calculation}/local-expenses', [CalculationController::class, 'updateLocalExpenses'])
+        ->whereNumber('calculation')
         ->name('calculations.update-local-expenses');
     Route::put('/calculations/{calculation}/profit-margin', [CalculationController::class, 'updateProfitMargin'])
+        ->whereNumber('calculation')
         ->name('calculations.update-profit-margin');
     Route::post('/calculations/{calculation}/calculate', [CalculationController::class, 'calculate'])
+        ->whereNumber('calculation')
         ->name('calculations.calculate');
     Route::get('/calculations/{calculation}/export-csv', [CalculationController::class, 'exportCsv'])
+        ->whereNumber('calculation')
         ->name('calculations.export-csv');
+    Route::get('/calculations/{calculation}/export-input-csv', [CalculationController::class, 'exportInputCsv'])
+        ->whereNumber('calculation')
+        ->name('calculations.export-input-csv');
     Route::get('/calculations/{calculation}/export-excel', [CalculationController::class, 'exportExcel'])
+        ->whereNumber('calculation')
         ->name('calculations.export-excel');
 
     // Sharing routes
     Route::post('/calculations/{calculation}/share', [CalculationController::class, 'share'])
+        ->whereNumber('calculation')
         ->name('calculations.share');
     Route::delete('/calculations/{calculation}/share/{user}', [CalculationController::class, 'revokeShare'])
+        ->whereNumber('calculation')
+        ->whereNumber('user')
         ->name('calculations.revoke-share');
 
     Route::resource('calculation-items', CalculationItemController::class)->only([
-        'edit', 'update', 'destroy'
+        'edit', 'update', 'destroy',
     ]);
-    Route::post('/calculations/{calculation}/items', [CalculationItemController::class, 'store'])->name('calculations.items.store');
+    Route::post('/calculations/{calculation}/items', [CalculationItemController::class, 'store'])
+        ->whereNumber('calculation')
+        ->name('calculations.items.store');
 
     // Tariff codes viewer (for tariff_viewer and admin roles)
     Route::get('/tariff-codes', [TariffCodeViewController::class, 'index'])->name('tariff-codes.index');
     Route::get('/tariff-codes/{hsCode}', [TariffCodeViewController::class, 'show'])->name('tariff-codes.show');
 
     Route::prefix('admin')->name('admin.')->group(function () {
-    Route::get('/clear-cache', [AdminController::class, 'clearCache'])->name('clear-cache');
+        Route::post('/clear-cache', [AdminController::class, 'clearCache'])->name('clear-cache');
         Route::get('/', [AdminController::class, 'index'])->name('index');
         Route::get('/tariff-codes', [AdminController::class, 'tariffCodes'])->name('tariff-codes');
         Route::get('/tariff-codes/create', [AdminController::class, 'createTariffCode'])->name('tariff-codes.create');

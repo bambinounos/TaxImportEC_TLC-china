@@ -13,7 +13,9 @@ composer install                 # dependencies (use --no-dev --optimize-autoloa
 php artisan serve                # dev server
 php artisan migrate              # run migrations (--force needed in production)
 php artisan db:seed              # seeds REAL production data (see below)
-php artisan users:audit-bots    # inspect/deactivate/delete bot user registrations
+php artisan senae:sync-arancel   # syncs VII Enmienda, MFN/specific/ICE rates & China 0808 TLC from SENAE Live
+php artisan users:audit-bots     # inspect/deactivate/delete bot user registrations
+vendor/bin/phpunit --testdox     # run automated PHPUnit test suite (PostgreSQL)
 vendor/bin/pint                  # code style (Laravel Pint)
 ```
 
@@ -23,9 +25,9 @@ Cache clearing after config/route/view changes (order matters — clear before o
 php artisan config:clear && php artisan route:clear && php artisan view:clear && php artisan cache:clear && php artisan optimize:clear
 ```
 
-Notable absences:
-- **No test suite.** There is no `tests/` directory or `phpunit.xml` (phpunit is in require-dev but unused).
-- **No frontend build.** There is no `package.json`/Vite despite README/manuals mentioning `npm run build`. Bootstrap 5.1 and Font Awesome load from CDNs in `resources/views/layouts/`. Do not introduce a build step for asset changes.
+Notable details:
+- **Test suite:** `tests/Unit/` and `tests/Feature/` configured via `phpunit.xml` (run against a dedicated PostgreSQL test database, e.g. `taximportec_test`).
+- **No frontend build.** There is no `package.json`/Vite. Bootstrap 5.1 and Font Awesome load from CDNs in `resources/views/layouts/`. Do not introduce a build step for asset changes.
 - Database must be **PostgreSQL** — migrations use PostgreSQL-specific syntax (e.g. the users role enum migration alters a CHECK constraint, not a MySQL ENUM).
 
 ## Frontend Surfaces
